@@ -39,7 +39,8 @@ public class CommonBulkProcessor {
      * 已追加总记录数据
      */
     private long appendRecords;
-
+	private long totalSize = 0L;
+	private long failedSize = 0L;
 
 
 	private long lastAppendDataTime = -1;
@@ -64,40 +65,39 @@ public class CommonBulkProcessor {
 
 	private BulkAction bulkAction;
 
-	private boolean inited;
+	private volatile boolean inited;
 	/**
 	 * 0 正常
 	 * 1 stop;
 	 */
 	private volatile int status;
-	private  void stop(){
-        if(status == 1)
-            return;
-        w.lock();
-        try {
-            if (status == 1)
-                return;
-            this.status = 1;
-        }
-        finally {
-            w.unlock();
-        }
-		synchronized (flush) {
-
+	/**
+	 * 停止定时flush线程，只负责线程本身，状态迁移由shutDown完成
+	 * @return 等待flush线程退出期间当前线程是否被中断
+	 */
+	private boolean stopFlushThread(){
+		if(flush == null)
+			return false;
+		try {
 			flush.interrupt();
 		}
-        try {
-            flush.join();
-        } catch (InterruptedException e) {
-
-        }
-    }
+		catch (Exception e){
+			logger.warn("flush.interrupt() failed:",e);
+		}
+		try {
+			flush.join();
+		} catch (InterruptedException e) {
+			logger.warn("wait flush thread stopped interrupted:",e);
+			return true;
+		}
+		return false;
+	}
 
 	public CommonBulkProcessor(CommonBulkConfig bulkConfig){
 		this.bulkConfig = bulkConfig;
 	}
 
-	public synchronized void increamentTotalsize(int totalSize){
+	public  void increamentTotalsize(int totalSize){
         r.lock();
 		try {
 
@@ -111,19 +111,28 @@ public class CommonBulkProcessor {
 	public void init(){
 		if(inited)
 			return;
-		this.inited = true;
-//		clientInterface = ElasticSearchHelper.getRestClientUtil(bulkConfig.getElasticsearch());
-		this.bulkAction = bulkConfig.getBulkAction();
-		executor = ThreadPoolFactory.buildThreadPool(bulkConfig.getBulkProcessorName(),bulkConfig.getBulkRejectMessage(),
-				this.bulkConfig.getWorkThreads(),this.bulkConfig.getWorkThreadQueue(),
-				this.bulkConfig.getBlockedWaitTimeout()
-				,this.bulkConfig.getWarnMultsRejects());
-		this.bulkCommand = buildBulkCommand();
+		synchronized (this) {
+			if(inited)
+				return;
+			/**
+			 * 已经在shutDown之后：不能再创建线程池和flush线程，否则这些线程永远不会被释放
+			 */
+			if(status == 1)
+				throw new CommonBulkProcessorException("Bulk processor[" + bulkConfig.getBulkProcessorName() + "] is Shutdown.");
 
-//		dataQueue =  new ArrayBlockingQueue<BulkData>(bulkConfig.getBulkQueue());
-		if(bulkConfig.getFlushInterval() > 0) {
-			flush = new Flush(bulkConfig.getBulkProcessorName() + "-flush-thread");
-			flush.start();
+			this.bulkAction = bulkConfig.getBulkAction();
+			executor = ThreadPoolFactory.buildThreadPool(bulkConfig.getBulkProcessorName(),bulkConfig.getBulkRejectMessage(),
+					this.bulkConfig.getWorkThreads(),this.bulkConfig.getWorkThreadQueue(),
+					this.bulkConfig.getBlockedWaitTimeout()
+					,this.bulkConfig.getWarnMultsRejects());
+			this.bulkCommand = buildBulkCommand();
+	
+	//		dataQueue =  new ArrayBlockingQueue<BulkData>(bulkConfig.getBulkQueue());
+			if(bulkConfig.getFlushInterval() > 0) {
+				flush = new Flush(bulkConfig.getBulkProcessorName() + "-flush-thread");
+				flush.start();
+			}
+			this.inited = true;
 		}
 
 	}
@@ -144,11 +153,9 @@ public class CommonBulkProcessor {
 	private void appendBulkData(CommonBulkData bulkData){
         w.lock();
 		try {
-
-			if(bulkCommand == null){
-				return;
-			}
-            assertShutdown();
+			
+			assertShutdown();
+			assertBulkCommand();
 //			lastAppendDataTime = System.currentTimeMillis();
 //			this.bulkCommand.addBulkData(bulkData);
 //			if(this.touchBatchSize()){
@@ -248,10 +255,9 @@ public class CommonBulkProcessor {
         w.lock();
         try {
 
-            if(bulkCommand == null){
-                return;
-            }
+             
             assertShutdown();
+			assertBulkCommand();
             for(Object data:datas) {
                 CommonBulkData bulkData = new CommonBulkData();
                 bulkData.setData(data);
@@ -302,10 +308,14 @@ public class CommonBulkProcessor {
 
 
 	private void execute(boolean initBuilCommand){
-		executor.submit(bulkCommand);
-		if(initBuilCommand)
-			bulkCommand = this.buildBulkCommand();
+		CommonBulkCommand submitCommand = this.bulkCommand;
+		if(initBuilCommand){
+			CommonBulkCommand newCommand = this.buildBulkCommand();
+			executor.submit(submitCommand);
+			bulkCommand = newCommand;
+		}
 		else{
+			executor.submit(submitCommand);
 			bulkCommand = null;
 		}
 	}
@@ -322,10 +332,9 @@ public class CommonBulkProcessor {
         w.lock();
 		try {
 
-			if(bulkCommand == null){
-				return;
-			}
+			 
             assertShutdown();
+			assertBulkCommand();
 			for(Object data:datas) {
 				CommonBulkData bulkData = new CommonBulkData();
 				bulkData.setData(data);
@@ -353,10 +362,9 @@ public class CommonBulkProcessor {
         w.lock();
 		try {
 
-			if(bulkCommand == null){
-				return;
-			}
+			 
             assertShutdown();
+			assertBulkCommand();
 			for(Object data:datas) {
 				CommonBulkData bulkData = new CommonBulkData();
 				bulkData.setData(data);
@@ -374,7 +382,14 @@ public class CommonBulkProcessor {
 	public boolean isShutdown(){
 		return this.status == 1;
 	}
-
+	/**
+	 * 累积槽已经被shutdown流程清理（bulkCommand == null）时，继续追加的数据会被直接丢弃，
+	 * 因此必须显式抛出异常，避免调用方误以为数据已经进入批处理队列
+	 */
+	private void assertBulkCommand(){
+		if(bulkCommand == null)
+			throw new CommonBulkProcessorException("Bulk processor[" + bulkConfig.getBulkProcessorName() + "] is Shutdown.");
+	}
 	public void assertShutdown(){
 		if(isShutdown())
 			throw new CommonBulkProcessorException("Bulk processor is Shutdown.");
@@ -391,10 +406,9 @@ public class CommonBulkProcessor {
         w.lock();
 		try {
 
-			if(bulkCommand == null){
-				return;
-			}
+			 
             assertShutdown();
+			assertBulkCommand();
 			for(Object data :datas) {
 				CommonBulkData bulkData = new CommonBulkData();
 				bulkData.setData(data);
@@ -414,9 +428,7 @@ public class CommonBulkProcessor {
 		return failedSize;
 	}
 
-
-	private long totalSize = 0;
-	private long failedSize = 0;
+ 
 	public long getTotalSize() {
 		return totalSize;
 	}
@@ -434,79 +446,7 @@ public class CommonBulkProcessor {
 	public int getBulkSizes() {
 		return bulkConfig.getBulkSizes();
 	}
-
-	/**
-	class Worker implements Runnable{
-
-		@Override
-		public void run() {
-			long pollStartTime = System.currentTimeMillis();
-			List<BulkData> batchBulkDatas = null;
-			BulkCommand bulkCommand = null;
-
-			int dataSize = 0;
-			do {
-				try {
-
-					BulkData bulkData = dataQueue.poll(bulkConfig.getPollTimeOut(), TimeUnit.MILLISECONDS);
-					if (bulkData != null) {
-						pollStartTime = System.currentTimeMillis();
-						if(batchBulkDatas == null){
-							batchBulkDatas = new ArrayList<BulkData>();
-						}
-						dataSize ++;//实际记录大小，因为bulkData为collection时，数据大小应该以collection大小之和
-						totalSize ++;
-						batchBulkDatas.add(bulkData);
-						if(dataSize >= bulkConfig.getBulkSizes()){
-							bulkCommand = new BulkCommand(batchBulkDatas,BulkProcessor.this);
-							batchBulkDatas = null;
-							dataSize = 0;
-							executor.submit(bulkCommand);
-						}
-					}
-					else{
-						boolean forceFlush = false;
-						if (bulkConfig.getFlushInterval() > 0) {
-							long interval = System.currentTimeMillis() - pollStartTime;
-							if (interval > bulkConfig.getFlushInterval()) {
-								forceFlush = true;
-							}
-						}
-						if (isShutdown()) {
-							forceFlush = true;
-						}
-
-						// force flush
-						if(forceFlush && dataSize > 0){
-							bulkCommand = new BulkCommand(batchBulkDatas,BulkProcessor.this);
-							batchBulkDatas = null;
-							dataSize = 0;
-							pollStartTime = System.currentTimeMillis();
-							executor.submit(bulkCommand);
-						}
-						if(!isShutdown())
-							continue;
-						else {
-							if(logger.isInfoEnabled()){
-								logger.info("BulkProcessor process total {} data requests.",totalSize);
-							}
-							queueEmpty = true;
-							synchronized (BulkProcessor.this){
-								BulkProcessor.this.notifyAll();
-							}
-
-							break;
-						}
-					}
-
-
-				} catch (InterruptedException e) {
-					break;
-				}
-			}while(true);
-		}
-	}
-*/
+ 
 	class Flush extends Thread{
 		public Flush(String name){
 			super(name);
@@ -540,55 +480,61 @@ public class CommonBulkProcessor {
 			}
 		}
 	}
-    private boolean shutdown;
 	/**
 	 * 调用shutDown停止方法后，BulkProcessor不会接收新的请求，但是会处理完所有已经进入bulk队列的数据
 	 */
-	public void shutDown(){
-        if(shutdown)
-            return;
-        synchronized(this) {
-            if(shutdown)
-                return;
-            shutdown = true;
-            if (!inited) {
-                return;
-            }
-        }
+	public  void shutDown(){
+		boolean initedSnapshot ;
+		synchronized(this) {
+			if(status == 1)
+				return;
+			status = 1;
+			/**
+			 * 与init()在同一监视器内判断inited，保证：
+			 * shutDown先执行时，init()会直接抛出异常，不会再创建线程池和flush线程；
+			 * init()先执行时，shutDown能拿到已经创建好的线程池并正常关闭
+			 */
+			initedSnapshot = inited;
+		}
+		if (!initedSnapshot) {
+			if(logger.isInfoEnabled())
+				logger.info("BulkProcessor[{}] ShutDown complete, bulk processor has not been initialized.",this.bulkConfig.getBulkProcessorName());
+			return;
+		}
 		if(logger.isInfoEnabled())
-			logger.info("ShutDown BulkProcessor[{}] begin.....",this.bulkConfig.getBulkProcessorName());
-		stop();
-//		try{
-//			if(flush != null){
-//				flush.interrupt();
-//			}
-//		}
-//		catch (Exception e){
-//
-//		}
+			logger.info("BulkProcessor[{}] ShutDown begin.....",this.bulkConfig.getBulkProcessorName());
+		boolean interrupted = stopFlushThread();
 		try {
-			this.forceExecute();
-		}
-		catch (Throwable e){
-
-		}
-		if(executor != null){
 			try {
-				if(logger.isInfoEnabled())
-					logger.info("ShutDown BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] thread executor pool  begin......");
-                ThreadPoolFactory.shutdownExecutor(executor);
-
-				if(logger.isInfoEnabled())
-					logger.info("ShutDown BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] thread executor pool complete.");
+				this.forceExecute();
 			}
-			catch(Exception e){
+			catch (Throwable e){
 				if(logger.isErrorEnabled())
-					logger.error("ShutDown BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] thread executor pool failed:",e);
+					logger.error("BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] flush remaining data before shutdown failed:",e);
 			}
+			if(executor != null){
+				try {
+					if(logger.isInfoEnabled())
+						logger.info("BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] thread executor pool ShutDown begin......");
+					ThreadPoolFactory.shutdownExecutor(executor);
+					if(logger.isInfoEnabled())
+						logger.info("ShutDown BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] thread executor pool ShutDown  complete.");
+				}
+				catch(Exception e){
+					if(logger.isErrorEnabled())
+						logger.error("ShutDown BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] thread executor pool ShutDown failed:",e);
+				}
+			}
+		}
+		finally {
+			/**
+			 * 延后恢复中断状态：避免中断信号打断剩余数据的flush和线程池排空
+			 */
+			if(interrupted)
+				Thread.currentThread().interrupt();
 		}
 		if(logger.isInfoEnabled())
-			logger.info("ShutDown BulkProcessor[{}] complete.",this.bulkConfig.getBulkProcessorName());
-
+			logger.info("BulkProcessor[{}] ShutDown complete.",this.bulkConfig.getBulkProcessorName());
 	}
 
 }

@@ -102,6 +102,13 @@ public class CommonBulkProcessorBuilder {
 		if( bulkConfig.getBulkAction() == null){
 			throw new CommonBulkProcessorException("Build BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] failed: BulkAction is not setted.");
 		}
+		if(bulkConfig.getBulkSizes() <= 0 ){
+			throw new CommonBulkProcessorException("build BulkProcessor failed:bulkSizes and maxMemSize is less than or equal to 0.");
+		}
+		if(bulkConfig.getFlushInterval() <= 0)
+			throw new CommonBulkProcessorException("build BulkProcessor failed:flushInterval is less than or equal to 0.");
+		if(bulkConfig.getWorkThreads() <= 0)
+			throw new CommonBulkProcessorException("build BulkProcessor failed:workThreads is less than or equal to 0.");
 		if(logger.isInfoEnabled()){
 			logger.info("Build BulkProcessor["+this.bulkConfig.getBulkProcessorName()+"] start.....");
 		}
