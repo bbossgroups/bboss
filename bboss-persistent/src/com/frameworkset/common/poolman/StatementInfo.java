@@ -282,7 +282,7 @@ public class StatementInfo {
 	}
 	
 	private PreparedStatement _prepareStatement(boolean isquery) throws SQLException {
-		PreparedStatement pstmt = this.con.prepareStatement(this.sql,this.getScrollType(dbname),this.getCursorType(dbname));
+		PreparedStatement pstmt = this.dbadapter.prepareStatement(this.con,this.sql,this.getScrollType(dbname),this.getCursorType(dbname));
 		if(isquery)
 		{
 			putFetchsize(pstmt);
@@ -321,7 +321,7 @@ public class StatementInfo {
 		if(dbname == null)
 			dbname = SQLManager.getInstance().getDefaultDBName();
 		sql = this.interceptorInf.convertSQL(sql, this.dbadapter.getDBTYPE(), dbname);
-		PreparedStatement pstmt = this.con.prepareStatement(sql,this.getScrollType(dbname),this.getCursorType(dbname));
+		PreparedStatement pstmt = this.dbadapter.prepareStatement(this.con,sql,this.getScrollType(dbname),this.getCursorType(dbname));
 		if(isquery)
 		{
 			putFetchsize(  pstmt);
@@ -370,7 +370,7 @@ public class StatementInfo {
 			 * must be removed.
 			 */
 			
-			PreparedStatement pstmt = this.con.prepareStatement(sql,this.getScrollType(dbname),this.getCursorType(dbname));
+			PreparedStatement pstmt = this.dbadapter.prepareStatement(this.con,sql,this.getScrollType(dbname),this.getCursorType(dbname));
 			this.statements.add(pstmt);
 			return pstmt;
 		}
@@ -385,7 +385,7 @@ public class StatementInfo {
 			else
 			{
 				
-				PreparedStatement pstmt = this.con.prepareStatement(sql,this.getScrollType(dbname),this.getCursorType(dbname));
+				PreparedStatement pstmt = this.dbadapter.prepareStatement(this.con,sql,this.getScrollType(dbname),this.getCursorType(dbname));
 				this.statements.add(pstmt);
 				return pstmt;
 			}

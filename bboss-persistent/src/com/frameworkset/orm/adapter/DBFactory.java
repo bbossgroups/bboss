@@ -81,6 +81,7 @@ public class DBFactory
     public static final String  DBNone = "";
     public static final String  SQLITEX = "sqlitex";
     public static final String  DBTDEngine = "tdengine";
+    public static final String  DBIoTDB = "iotdb";
     public static final String  dm = "dm";
     public static final String  clickhouse = "clickhouse";
     public static final String  yandex_clickhouse = "yandex_clickhouse";
@@ -191,6 +192,8 @@ public class DBFactory
 
         adapters.put(DBTDEngine, DBTDEngine.class);
         adapters.put("com.taosdata.jdbc.TSDBDriver", DBTDEngine.class); 
+        adapters.put(DBIoTDB, DBIoTDB.class);
+        adapters.put("org.apache.iotdb.jdbc.IoTDBDriver", DBIoTDB.class);
         adapters.put("com.oceanbase.jdbc.Driver", DBOceanbase.class);
         
         adapters.put(DBGoldenDBMysql, com.frameworkset.orm.adapter.DBGoldenDBMysql.class);

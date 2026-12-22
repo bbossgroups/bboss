@@ -85,7 +85,7 @@ public abstract class BaseTableManager {
 			
 			q_pstmt = dbAdaptor.createStatement(con,dbAdaptor.getSCROLLType(pool.getDriver()),dbAdaptor.getCusorType(pool.getDriver()));
 			
-			u_pstmt = con.prepareStatement(updateTableInfoSql,dbAdaptor.getSCROLLType(pool.getDriver()),dbAdaptor.getCusorType(pool.getDriver()));
+			u_pstmt = dbAdaptor.prepareStatement(con,updateTableInfoSql,dbAdaptor.getSCROLLType(pool.getDriver()),dbAdaptor.getCusorType(pool.getDriver()));
 			
 			// 创建数据库链接池的主键缓冲池
 			
@@ -306,8 +306,8 @@ public abstract class BaseTableManager {
 			DB dbAdaptor = SQLManager.getInstance().getDBAdapter(poolName);
 			JDBCPool pool = SQLManager.getInstance().getPool(poolName);
 			q_pstmt = dbAdaptor.createStatement(con,dbAdaptor.getSCROLLType(pool.getDriver()),dbAdaptor.getCusorType(pool.getDriver()));
-			u_pstmt = con.prepareStatement(updateTableInfoSql,dbAdaptor.getSCROLLType(pool.getDriver()),dbAdaptor.getCusorType(pool.getDriver()));
-			stmt = con.prepareStatement(queryTableInfoSqlBytableName,dbAdaptor.getSCROLLType(pool.getDriver()),dbAdaptor.getCusorType(pool.getDriver()));
+			u_pstmt = dbAdaptor.prepareStatement(con,updateTableInfoSql,dbAdaptor.getSCROLLType(pool.getDriver()),dbAdaptor.getCusorType(pool.getDriver()));
+			stmt = dbAdaptor.prepareStatement(con,queryTableInfoSqlBytableName,dbAdaptor.getSCROLLType(pool.getDriver()),dbAdaptor.getCusorType(pool.getDriver()));
 			stmt.setString(1, tableName);
 			rs = stmt.executeQuery();
 			DB dbAdapter = SQLManager.getInstance().getDBAdapter(poolName);

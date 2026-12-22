@@ -23,6 +23,30 @@ listener--database transaction leak listener file
 lib--bboss persistent framework depends jars
 dist--bboss persistent release package.
 
+---------------------------------
+Apache IoTDB 适配器
+---------------------------------
+bboss-persistent 内置 Apache IoTDB JDBC 适配器 DBIoTDB，支持 SQLExecutor、PreparedDBUtil、
+ConfigSQLExecutor 的查询、分页和增删改操作。分页由适配器转换为 IoTDB 的 OFFSET/LIMIT 语法。
+
+使用 IoTDB 2.x Table 模型时，需要在连接 URL 中指定 sql_dialect=table：
+
+<datasource>
+  <dbname>iotdb</dbname>
+  <driver>org.apache.iotdb.jdbc.IoTDBDriver</driver>
+  <url>jdbc:iotdb://127.0.0.1:6667/example?sql_dialect=table</url>
+  <username>root</username>
+  <password>root</password>
+  <loadmetadata>false</loadmetadata>
+  <showsql>true</showsql>
+</datasource>
+
+驱动类 org.apache.iotdb.jdbc.IoTDBDriver 和 dbtype=iotdb 都可以识别为 iotdb 适配器，
+SQL 配置文件中可以使用带 -iotdb 后缀的数据库专用 SQL。IoTDB JDBC 驱动由使用方自行引入，
+bboss-persistent 不捆绑该驱动。如果配置了 connection validationQuery，请使用返回至少一行
+数据的 IoTDB SELECT 查询（例如 select count(*) from information_schema.tables）；
+validationQuery 留空时使用 JDBC Connection.isValid 校验连接。
+
 
 ---------------------------------
 bboss-persistent关联工程：

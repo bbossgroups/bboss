@@ -1328,6 +1328,15 @@ public abstract class DB implements IDMethod, Platform {
         
         return stmt;
     }
+    /**
+     * Creates a prepared statement using the scroll and cursor hints.
+     * Adapters for JDBC drivers that do not implement this overload can override
+     * this method and fall back to {@link Connection#prepareStatement(String)}.
+     */
+    public PreparedStatement prepareStatement(Connection con, String sql, int resultSetType,
+                                              int resultSetConcurrency) throws SQLException {
+        return con.prepareStatement(sql, resultSetType, resultSetConcurrency);
+    }
     public BalanceDatasourceConfig getBalanceDatasourceConfig(String url) throws SQLException{
         List<String> nodes = new ArrayList<>();
         nodes.add(url);
