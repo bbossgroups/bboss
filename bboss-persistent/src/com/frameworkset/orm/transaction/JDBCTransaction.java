@@ -33,6 +33,7 @@ package com.frameworkset.orm.transaction;
 import com.frameworkset.common.poolman.NestedSQLException;
 import com.frameworkset.common.poolman.util.SQLManager;
 import com.frameworkset.orm.adapter.DB;
+import com.frameworkset.orm.adapter.DBIoTDB;
 import com.frameworkset.orm.adapter.DBNone;
 import com.frameworkset.orm.annotation.TransactionType;
 import org.slf4j.Logger;
@@ -42,7 +43,9 @@ import javax.sql.DataSource;
 import javax.transaction.*;
 import javax.transaction.xa.XAResource;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.util.*;
 
 /**
@@ -54,6 +57,8 @@ import java.util.*;
  */
 public class JDBCTransaction {
 	private static Logger logger = LoggerFactory.getLogger(JDBCTransaction.class);
+	private static final String IOTDB_DRIVER = "org.apache.iotdb.jdbc.IoTDBDriver";
+	private static final String IOTDB_URL_PREFIX = "jdbc:iotdb:";
 	/**
 	 * 事务类型，默认为无事务
 	 */
@@ -149,10 +154,18 @@ public class JDBCTransaction {
     			errorflag = true;
     			throw e;
     		}
-    		if(toggleAutoCommit && currenttxtype != TransactionType.RW_TRANSACTION)
-    		{
-                dbAdapter.setAutoCommit(con,false);//dbAdapter.setAutoCommit(con,false);
-    		}
+		if(currenttxtype != TransactionType.RW_TRANSACTION)
+		{
+			if(!dbAdapter.supportsTransactions())
+			{
+				throw new SQLFeatureNotSupportedException("Database [" + dbAdapter.getDBTYPE()
+					+ "] does not support transactions");
+			}
+			if(toggleAutoCommit)
+			{
+				dbAdapter.setAutoCommit(con,false);//dbAdapter.setAutoCommit(con,false);
+			}
+		}
     		
     	}    
 
@@ -337,6 +350,7 @@ public class JDBCTransaction {
 			throw new TransactionException(new SQLException("JDBCTransaction.getConnectionFromDS：TX was remarked rollingback."));
 		}
 		TransactionEntity txentity = null;
+		Connection con = null;
 //		String t_dbName = (dbName == null ?SQLManager.getInstance().getDefaultDBName():dbName);
     	try
     	{
@@ -345,13 +359,15 @@ public class JDBCTransaction {
     		txentity = txentities.get(datasource);
     		if(this.status != Status.STATUS_ACTIVE)
     			this.status = Status.STATUS_ACTIVE;
-    		Connection con = null;
     		if(txentity == null)
     		{    			
 	    		con = datasource.getConnection();
 	    		if(con == null)
 	    			throw new TransactionException(new SQLException("JDBCTransaction.getConnectionFromDS：Request connection  from datasource return null!"));
-	    		txentity = new TransactionEntity(con,null,null);
+	    		DB dbAdapter = this.currenttxtype != TransactionManager.RW_TRANSACTION
+	    			? identifyExternalAdapter(con) : null;
+	    		txentity = new TransactionEntity(con,null,dbAdapter);
+	    		con = null;
 	    		txentity.increament();
 	    		txentity.setStatus(Status.STATUS_ACTIVE);
 	    		txentities.put(datasource,txentity);
@@ -400,10 +416,53 @@ public class JDBCTransaction {
     			catch(Exception ie)
     			{
 					logger.error("this.txentities.remove(datasource) failed:",ie);
-    			}
+	    			}
+	    		}
+    		else if(con != null)
+    		{
+    			closeAcquiredConnection(con);
     		}
     		throw new TransactionException(e);
     	}
+	}
+
+	private DB identifyExternalAdapter(Connection connection) {
+		try
+		{
+			DatabaseMetaData metaData = connection.getMetaData();
+			if(metaData != null)
+			{
+				if(IOTDB_DRIVER.equals(metaData.getDriverName()))
+				{
+					return new DBIoTDB();
+				}
+				String url = metaData.getURL();
+				if(url != null && url.startsWith(IOTDB_URL_PREFIX))
+				{
+					return new DBIoTDB();
+				}
+			}
+		}
+		catch(Exception e)
+		{
+			logger.warn("Unable to identify external DataSource for transaction handling", e);
+		}
+		return null;
+	}
+
+	private void closeAcquiredConnection(Connection connection) {
+		if(connection == null)
+		{
+			return;
+		}
+		try
+		{
+			connection.close();
+		}
+		catch(Exception e)
+		{
+			logger.warn("Failed to close connection after transaction initialization failed", e);
+		}
 	}
 	
     
@@ -421,6 +480,7 @@ public class JDBCTransaction {
 			throw new TransactionException(new SQLException("JDBCTransaction.getConnection(dbName="+ dbName +")：TX was remarked rollingback."));
 		}
 		TransactionEntity txentity = null;
+		Connection con = null;
 		String t_dbName = (dbName == null ?SQLManager.getInstance().getDefaultDBName():dbName);
     	try
     	{
@@ -430,13 +490,13 @@ public class JDBCTransaction {
     		txentity = txentities.get(t_dbName);
     		if(this.status != Status.STATUS_ACTIVE)
     			this.status = Status.STATUS_ACTIVE;
-    		Connection con = null;
     		if(txentity == null)
     		{    			
 	    		con = SQLManager.getInstance().requestConnection(t_dbName);
 	    		if(con == null)
 	    			throw new TransactionException(new SQLException("JDBCTransaction.getConnection(dbName="+ dbName +")：Request connection  from pool return null!"));
 	    		txentity = new TransactionEntity(con,t_dbName,dbAdapter);
+	    		con = null;
 	    		txentity.increament();
 	    		txentity.setStatus(Status.STATUS_ACTIVE);
 	    		txentities.put(t_dbName,txentity);
@@ -484,7 +544,11 @@ public class JDBCTransaction {
     			catch(Exception ie)
     			{
 					logger.error("this.txentities.remove("+t_dbName+") failed:",ie);
-    			}
+	    			}
+	    		}
+    		else if(con != null)
+    		{
+    			closeAcquiredConnection(con);
     		}
     		throw new TransactionException(e);
     	}

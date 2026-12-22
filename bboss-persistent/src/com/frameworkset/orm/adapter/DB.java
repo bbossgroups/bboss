@@ -1328,6 +1328,15 @@ public abstract class DB implements IDMethod, Platform {
         
         return stmt;
     }
+    /**
+     * Creates a prepared statement using the scroll and cursor hints.
+     * Adapters for JDBC drivers that do not implement this overload can override
+     * this method and fall back to {@link Connection#prepareStatement(String)}.
+     */
+    public PreparedStatement prepareStatement(Connection con, String sql, int resultSetType,
+                                              int resultSetConcurrency) throws SQLException {
+        return con.prepareStatement(sql, resultSetType, resultSetConcurrency);
+    }
     public BalanceDatasourceConfig getBalanceDatasourceConfig(String url) throws SQLException{
         List<String> nodes = new ArrayList<>();
         nodes.add(url);
@@ -1340,6 +1349,16 @@ public abstract class DB implements IDMethod, Platform {
 //       return null;
 //    }
 
+
+    /**
+     * Whether this adapter supports explicit multi-statement transactions.
+     * Adapters for drivers that silently ignore transaction control methods can
+     * return {@code false} so transaction acquisition can fail before returning
+     * a connection to the caller.
+     */
+    public boolean supportsTransactions(){
+        return true;
+    }
 
     public void setAutoCommit(Connection connection,boolean autoCommit) throws SQLException{
         connection.setAutoCommit(autoCommit);

@@ -23,6 +23,40 @@ listener--database transaction leak listener file
 lib--bboss persistent framework depends jars
 dist--bboss persistent release package.
 
+---------------------------------
+Apache IoTDB 适配器
+---------------------------------
+bboss-persistent 内置 Apache IoTDB JDBC 适配器 DBIoTDB，支持 SQLExecutor、PreparedDBUtil、
+ConfigSQLExecutor 的查询、分页和增删改操作。分页由适配器转换为 IoTDB 的 OFFSET/LIMIT 语法。
+
+使用 IoTDB 2.x Table 模型时，需要在连接 URL 中指定 sql_dialect=table：
+
+<datasource>
+  <dbname>iotdb</dbname>
+  <driver>org.apache.iotdb.jdbc.IoTDBDriver</driver>
+  <url>jdbc:iotdb://127.0.0.1:6667/example?sql_dialect=table</url>
+  <username>root</username>
+  <password>root</password>
+  <loadmetadata>false</loadmetadata>
+  <showsql>true</showsql>
+  <validationQuery>select count(*) from information_schema.tables</validationQuery>
+</datasource>
+
+驱动类 org.apache.iotdb.jdbc.IoTDBDriver 和 dbtype=iotdb 都可以识别为 iotdb 适配器，
+SQL 配置文件中可以使用带 -iotdb 后缀的数据库专用 SQL。IoTDB JDBC 驱动由使用方自行引入，
+bboss-persistent 不捆绑该驱动。连接校验建议配置返回至少一行数据的 IoTDB SELECT 查询，
+例如 select count(*) from information_schema.tables；IoTDB JDBC 的 Connection.isValid
+只检查本地连接状态，不能用于可靠判断远端连接是否可用。
+
+IoTDB 不提供多语句事务。除 RW_TRANSACTION 外，需要事务控制的类型（例如 NEW_TRANSACTION、
+REQUIRED_TRANSACTION，以及加入已有事务的 MAYBE_TRANSACTION）在获取涉及 IoTDB 的连接时会由适配器
+抛出 SQLFeatureNotSupportedException；NO_TRANSACTION 不创建事务。DBUtil.executeBatch(true) 等
+needTransaction=true 的批处理也会在开启事务前拒绝，不会执行批处理 SQL。
+
+通过外部 DataSource 使用 IoTDB 时，适配器会依据 JDBC 连接元数据中的驱动类或 URL 识别 IoTDB，
+并对上述事务做同样的拒绝。RW_TRANSACTION 沿用 bboss 原有语义，跳过适配器的开启、提交和回滚调用，
+因此在 IoTDB 上不会触发该拒绝；它沿用连接自身的 autoCommit 行为，不提供多语句原子性或回滚保证。
+
 
 ---------------------------------
 bboss-persistent关联工程：
