@@ -39,13 +39,16 @@ ConfigSQLExecutor 的查询、分页和增删改操作。分页由适配器转�
   <password>root</password>
   <loadmetadata>false</loadmetadata>
   <showsql>true</showsql>
+  <validationQuery>select count(*) from information_schema.tables</validationQuery>
 </datasource>
 
 驱动类 org.apache.iotdb.jdbc.IoTDBDriver 和 dbtype=iotdb 都可以识别为 iotdb 适配器，
 SQL 配置文件中可以使用带 -iotdb 后缀的数据库专用 SQL。IoTDB JDBC 驱动由使用方自行引入，
-bboss-persistent 不捆绑该驱动。如果配置了 connection validationQuery，请使用返回至少一行
-数据的 IoTDB SELECT 查询（例如 select count(*) from information_schema.tables）；
-validationQuery 留空时使用 JDBC Connection.isValid 校验连接。
+bboss-persistent 不捆绑该驱动。连接校验建议配置返回至少一行数据的 IoTDB SELECT 查询，
+例如 select count(*) from information_schema.tables；IoTDB JDBC 的 Connection.isValid
+只检查本地连接状态，不能用于可靠判断远端连接是否可用。
+
+IoTDB 不提供多语句事务，适配器会拒绝开启和提交/回滚事务（抛出 SQLFeatureNotSupportedException）。
 
 
 ---------------------------------

@@ -149,10 +149,10 @@ public class JDBCTransaction {
     			errorflag = true;
     			throw e;
     		}
-    		if(toggleAutoCommit && currenttxtype != TransactionType.RW_TRANSACTION)
-    		{
+		if(currenttxtype != TransactionType.RW_TRANSACTION)
+		{
                 dbAdapter.setAutoCommit(con,false);//dbAdapter.setAutoCommit(con,false);
-    		}
+		}
     		
     	}    
 

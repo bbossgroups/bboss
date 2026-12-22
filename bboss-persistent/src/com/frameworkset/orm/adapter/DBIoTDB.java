@@ -21,8 +21,18 @@ import com.frameworkset.common.poolman.handle.NullRowHandler;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.text.ParseException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.sql.Savepoint;
+import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
+import java.time.temporal.ChronoField;
 import java.util.Date;
 
 /**
@@ -31,6 +41,9 @@ import java.util.Date;
  * For relational SQL against the IoTDB 2.x table model, configure the JDBC URL
  * with the table SQL dialect, for example
  * {@code jdbc:iotdb://127.0.0.1:6667/example?sql_dialect=table}.
+ * <p>
+ * IoTDB does not provide multi-statement transactions; transaction operations
+ * throw {@link SQLFeatureNotSupportedException}.
  */
 public class DBIoTDB extends DB {
 
@@ -41,12 +54,16 @@ public class DBIoTDB extends DB {
      */
     private static final String TIMESTAMP_LITERAL_FORMAT = "yyyy-MM-dd HH:mm:ss.SSS";
 
-    private static final String[] DATE_PARSE_FORMATS = {
-            "yyyy-MM-dd HH:mm:ss.SSS",
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy-MM-dd'T'HH:mm:ss.SSS",
-            "yyyy-MM-dd'T'HH:mm:ss"
-    };
+    private static final DateTimeFormatter LOCAL_TIMESTAMP_FORMATTER =
+            timestampFormatter("uuuu-MM-dd HH:mm:ss", false);
+    private static final DateTimeFormatter LOCAL_ISO_TIMESTAMP_FORMATTER =
+            timestampFormatter("uuuu-MM-dd'T'HH:mm:ss", false);
+    private static final DateTimeFormatter OFFSET_TIMESTAMP_FORMATTER =
+            timestampFormatter("uuuu-MM-dd HH:mm:ss", true);
+    private static final DateTimeFormatter OFFSET_ISO_TIMESTAMP_FORMATTER =
+            timestampFormatter("uuuu-MM-dd'T'HH:mm:ss", true);
+    private static final DateTimeFormatter DATE_FORMATTER =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
 
     public DBIoTDB() {
         super();
@@ -83,6 +100,29 @@ public class DBIoTDB extends DB {
 
     @Override
     public void unlockTable(Connection con, String table) throws SQLException {
+    }
+
+    @Override
+    public void setAutoCommit(Connection connection, boolean autoCommit) throws SQLException {
+        if (!autoCommit) {
+            throw new SQLFeatureNotSupportedException("IoTDB does not support transactions");
+        }
+        connection.setAutoCommit(true);
+    }
+
+    @Override
+    public void commit(Connection con) throws SQLException {
+        throw new SQLFeatureNotSupportedException("IoTDB does not support transactions");
+    }
+
+    @Override
+    public void rollback(Connection con) throws SQLException {
+        throw new SQLFeatureNotSupportedException("IoTDB does not support transactions");
+    }
+
+    @Override
+    public void rollback(Connection con, Savepoint savepoint) throws SQLException {
+        throw new SQLFeatureNotSupportedException("IoTDB does not support transactions");
     }
 
     @Override
@@ -221,11 +261,10 @@ public class DBIoTDB extends DB {
         if (date == null) {
             return null;
         }
-        Date parsed = parseDate(date);
-        if (parsed == null) {
-            return quote(date);
+        if (!isSupportedTimestamp(date)) {
+            throw new IllegalArgumentException("Unsupported IoTDB timestamp literal: " + date);
         }
-        return to_date(parsed, TIMESTAMP_LITERAL_FORMAT);
+        return quote(date);
     }
 
     @Override
@@ -236,23 +275,62 @@ public class DBIoTDB extends DB {
         if (format == null || format.trim().equals("")) {
             return to_date(date);
         }
+        SimpleDateFormat dateFormat = new SimpleDateFormat(format);
+        dateFormat.setLenient(false);
+        ParsePosition position = new ParsePosition(0);
+        dateFormat.parse(date, position);
+        if (position.getErrorIndex() != -1 || position.getIndex() != date.length()) {
+            throw new IllegalArgumentException(
+                    "Invalid date string '" + date + "' for format '" + format + "'");
+        }
+        return quote(date);
+    }
+
+    private boolean isSupportedTimestamp(String value) {
+        if (parseLocalTimestamp(value, LOCAL_TIMESTAMP_FORMATTER)
+                || parseLocalTimestamp(value, LOCAL_ISO_TIMESTAMP_FORMATTER)) {
+            return true;
+        }
+        if (parseOffsetTimestamp(value, OFFSET_TIMESTAMP_FORMATTER)
+                || parseOffsetTimestamp(value, OFFSET_ISO_TIMESTAMP_FORMATTER)) {
+            return true;
+        }
         try {
-            Date parsed = new SimpleDateFormat(format).parse(date);
-            return to_date(parsed, format);
-        } catch (ParseException e) {
-            return quote(date);
+            LocalDate.parse(value, DATE_FORMATTER);
+            return true;
+        } catch (DateTimeParseException ignored) {
+            return false;
         }
     }
 
-    private Date parseDate(String date) {
-        for (String format : DATE_PARSE_FORMATS) {
-            try {
-                return new SimpleDateFormat(format).parse(date);
-            } catch (ParseException ignored) {
-                // try the next format
-            }
+    private boolean parseLocalTimestamp(String value, DateTimeFormatter formatter) {
+        try {
+            LocalDateTime.parse(value, formatter);
+            return true;
+        } catch (DateTimeParseException ignored) {
+            return false;
         }
-        return null;
+    }
+
+    private boolean parseOffsetTimestamp(String value, DateTimeFormatter formatter) {
+        try {
+            OffsetDateTime.parse(value, formatter);
+            return true;
+        } catch (DateTimeParseException ignored) {
+            return false;
+        }
+    }
+
+    private static DateTimeFormatter timestampFormatter(String pattern, boolean withOffset) {
+        DateTimeFormatterBuilder builder = new DateTimeFormatterBuilder()
+                .appendPattern(pattern)
+                .optionalStart()
+                .appendFraction(ChronoField.NANO_OF_SECOND, 1, 9, true)
+                .optionalEnd();
+        if (withOffset) {
+            builder.appendOffsetId();
+        }
+        return builder.toFormatter().withResolverStyle(ResolverStyle.STRICT);
     }
 
     private String quote(String value) {

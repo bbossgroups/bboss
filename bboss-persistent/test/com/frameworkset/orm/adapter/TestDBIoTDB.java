@@ -23,6 +23,7 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLFeatureNotSupportedException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.TimeZone;
@@ -32,6 +33,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 public class TestDBIoTDB {
 
@@ -131,15 +133,40 @@ public class TestDBIoTDB {
             assertEquals("'2024-01-02'", db.to_date(date, "yyyy-MM-dd"));
             assertEquals("'2024-01-02 03:04:05'", db.to_date(date, "yyyy-MM-dd HH:mm:ss"));
             assertEquals("'2024-01-02 03:04:05.678'", db.getDateString("2024-01-02 03:04:05.678"));
-            assertEquals("'2024-01-02 03:04:05.000'", db.getDateString("2024-01-02 03:04:05"));
+            assertEquals("'2024-01-02 03:04:05.1'", db.getDateString("2024-01-02 03:04:05.1"));
+            assertEquals("'2024-01-02 03:04:05.123456'", db.getDateString("2024-01-02 03:04:05.123456"));
+            assertEquals("'2024-01-02 03:04:05.123456789'",
+                    db.getDateString("2024-01-02 03:04:05.123456789"));
+            assertEquals("'2024-01-02 03:04:05'", db.getDateString("2024-01-02 03:04:05"));
             assertEquals("'2024-01-02'", db.getDateString("2024-01-02"));
             assertEquals("'2024-01-02'", db.getDateString("2024-01-02", "yyyy-MM-dd"));
-            assertEquals("'literals'", db.to_date("literals"));
+            assertEquals("'2024-01-02 03:04:05.1'",
+                    db.getDateString("2024-01-02 03:04:05.1", "yyyy-MM-dd HH:mm:ss.SSS"));
+            assertEquals("'2024-01-02T03:04:05Z'", db.getDateString("2024-01-02T03:04:05Z"));
+            assertEquals("'2024-01-02T03:04:05+08:00'",
+                    db.getDateString("2024-01-02T03:04:05+08:00"));
             assertEquals("'2024-01-02 03:04:05.678'", db.filedToDateFunction("2024-01-02 03:04:05.678"));
+            assertInvalidDate(db, "literals");
+            assertInvalidDate(db, "2024-02-30 03:04:05");
+            assertInvalidDate(db, "2024-01-02 03:04:05.1234567890");
+            assertInvalidDate(db, "2024-01-02 03:04:05 trailing");
+            try {
+                db.getDateString("2024-01-02 03:04:05.123456", "yyyy-MM-dd HH:mm:ss.SSS");
+                fail("more than millisecond precision must not be silently accepted for an SSS format");
+            } catch (IllegalArgumentException expected) {
+            }
             assertNull(db.getDateString((Date) null));
             assertNull(db.getDateString((String) null));
         } finally {
             TimeZone.setDefault(original);
+        }
+    }
+
+    private void assertInvalidDate(DBIoTDB db, String value) {
+        try {
+            db.to_date(value);
+            fail("Expected an invalid date error for " + value);
+        } catch (IllegalArgumentException expected) {
         }
     }
 
@@ -220,5 +247,30 @@ public class TestDBIoTDB {
         assertEquals("", db.concat());
         db.lockTable(null, "t");
         db.unlockTable(null, "t");
+    }
+
+    @Test
+    public void testTransactionsUnsupported() throws Exception {
+        DBIoTDB db = new DBIoTDB();
+        try {
+            db.setAutoCommit(null, false);
+            fail("transactions must be rejected");
+        } catch (SQLFeatureNotSupportedException expected) {
+        }
+        try {
+            db.commit(null);
+            fail("transactions must be rejected");
+        } catch (SQLFeatureNotSupportedException expected) {
+        }
+        try {
+            db.rollback(null);
+            fail("transactions must be rejected");
+        } catch (SQLFeatureNotSupportedException expected) {
+        }
+        try {
+            db.rollback(null, null);
+            fail("transactions must be rejected");
+        } catch (SQLFeatureNotSupportedException expected) {
+        }
     }
 }
