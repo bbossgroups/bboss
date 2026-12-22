@@ -252,6 +252,7 @@ public class TestDBIoTDB {
     @Test
     public void testTransactionsUnsupported() throws Exception {
         DBIoTDB db = new DBIoTDB();
+        assertFalse(db.supportsTransactions());
         try {
             db.setAutoCommit(null, false);
             fail("transactions must be rejected");

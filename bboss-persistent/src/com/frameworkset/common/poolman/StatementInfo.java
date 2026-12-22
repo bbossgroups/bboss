@@ -230,10 +230,14 @@ public class StatementInfo {
 			if (!outcon) {
 				tx = TransactionManager.getTransaction();
 				if (tx == null) {
+					if (needTransaction && !this.dbadapter.supportsTransactions()) {
+						throw new SQLFeatureNotSupportedException("Database [" + this.dbadapter.getDBTYPE()
+							+ "] does not support transactions");
+					}
 					con = SQLUtil.getSQLManager().requestConnection(dbname);// 事务无处理，批处理的默认事务处理需要设定
 					if (needTransaction) {
 						this.oldautocommit = con.getAutoCommit();
-						con.setAutoCommit(false);
+						this.dbadapter.setAutoCommit(con, false);
 					}
 					else{
 						this.oldautocommit = con.getAutoCommit();
@@ -559,12 +563,12 @@ public class StatementInfo {
 			else if (con != null) {
 				if (this.needTransaction) {	
 					try {
-						con.rollback();
+						this.dbadapter.rollback(con);
 					} catch (Exception e) {
 	
 					}
 					try {
-						con.setAutoCommit(this.oldautocommit);
+						this.dbadapter.setAutoCommit(con, this.oldautocommit);
 					} catch (Exception e) {
 	
 					}
@@ -743,7 +747,7 @@ public class StatementInfo {
 			if (tx == null) {
 				// 如果是手动提交数据库模式，所有的操作完成后调用batchCon提交方法提交操作
 				if (this.needTransaction)
-					con.commit();
+					this.dbadapter.commit(con);
 			}
 		}
 	}

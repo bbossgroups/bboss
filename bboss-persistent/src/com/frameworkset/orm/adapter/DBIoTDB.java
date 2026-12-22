@@ -103,6 +103,11 @@ public class DBIoTDB extends DB {
     }
 
     @Override
+    public boolean supportsTransactions() {
+        return false;
+    }
+
+    @Override
     public void setAutoCommit(Connection connection, boolean autoCommit) throws SQLException {
         if (!autoCommit) {
             throw new SQLFeatureNotSupportedException("IoTDB does not support transactions");

@@ -1350,6 +1350,16 @@ public abstract class DB implements IDMethod, Platform {
 //    }
 
 
+    /**
+     * Whether this adapter supports explicit multi-statement transactions.
+     * Adapters for drivers that silently ignore transaction control methods can
+     * return {@code false} so transaction acquisition can fail before returning
+     * a connection to the caller.
+     */
+    public boolean supportsTransactions(){
+        return true;
+    }
+
     public void setAutoCommit(Connection connection,boolean autoCommit) throws SQLException{
         connection.setAutoCommit(autoCommit);
     }
